@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Time-Travel Debugging Clinic</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121932;
+      --panel-2: #182242;
+      --border: #27345f;
+      --text: #e8eefc;
+      --muted: #98a6cc;
+      --accent: #60a5fa;
+      --accent-2: #818cf8;
+      --green: #34d399;
+      --green-bg: rgba(52, 211, 153, 0.14);
+      --amber: #fbbf24;
+      --amber-bg: rgba(251, 191, 36, 0.15);
+      --red: #f87171;
+      --red-bg: rgba(248, 113, 113, 0.15);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top right, #162044, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 16, 32, 0.85);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--muted);
+    }
+    .pill.ok { color: var(--green); border-color: rgba(52, 211, 153, 0.35); background: var(--green-bg); }
+    .pill.approved { color: var(--green); border-color: rgba(52, 211, 153, 0.35); background: var(--green-bg); }
+    .pill.manual_review, .pill.review { color: var(--amber); border-color: rgba(251, 191, 36, 0.35); background: var(--amber-bg); }
+    .pill.rejected, .pill.reject { color: var(--red); border-color: rgba(248, 113, 113, 0.35); background: var(--red-bg); }
+    button, a.btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 8px;
+      padding: 8px 13px;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      text-decoration: none;
+      transition: background 0.15s, border-color 0.15s, transform 0.05s;
+    }
+    button:hover, a.btn:hover { border-color: var(--accent); background: #202d56; }
+    button:active { transform: translateY(1px); }
+    button.primary {
+      background: linear-gradient(135deg, #3b82f6, #6366f1);
+      border-color: transparent;
+      color: #fff;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 40px;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 1024px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .card-title { margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+
+    /* Graph visualization */
+    .graph-wrap { overflow-x: auto; padding: 6px 0; }
+    svg.flow { width: 100%; min-width: 720px; height: 220px; display: block; }
+    .edge { stroke: #35457a; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+    .edge.active { stroke: var(--accent); stroke-width: 2.5; marker-end: url(#arrow-active); }
+    .node rect {
+      fill: #182242;
+      stroke: #384a85;
+      stroke-width: 1.5;
+      rx: 10;
+      transition: all 0.15s;
+    }
+    .node.executed rect { fill: #192b56; stroke: var(--accent); }
+    .node.selected rect { fill: #253b73; stroke: var(--amber); stroke-width: 2.5; }
+    .node.terminal rect { fill: #0f162c; stroke: #2c3b6b; rx: 16; }
+    .node text { fill: var(--text); font-size: 12px; font-weight: 600; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+    .node text.sub { fill: var(--muted); font-size: 10px; font-weight: 400; }
+
+    /* Applications list */
+    .app-list { display: flex; flex-direction: column; gap: 8px; max-height: 620px; overflow-y: auto; padding-right: 4px; }
+    .app-item {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .app-item:hover { border-color: var(--accent); }
+    .app-item.active { border-color: var(--accent); background: #1e2b54; box-shadow: inset 3px 0 0 var(--accent); }
+    .app-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .app-id { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+    .app-meta { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
+    .flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .flag { font-size: 11px; font-family: var(--mono); padding: 2px 6px; border-radius: 4px; background: var(--red-bg); color: var(--red); }
+
+    /* Checks & LLM cards */
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    @media (max-width: 720px) { .grid-3 { grid-template-columns: 1fr; } }
+    .subcard {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .subcard h4 { margin: 0 0 6px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+    .kv { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .kv strong { color: var(--text); }
+    .llm-box {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(129, 140, 248, 0.35);
+      background: rgba(99, 102, 241, 0.08);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    /* Timeline + Inspector split */
+    .split { display: grid; grid-template-columns: 1fr 1.15fr; gap: 16px; }
+    @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+    .timeline { display: flex; flex-direction: column; gap: 8px; max-height: 480px; overflow-y: auto; padding-right: 4px; }
+    .cp-item {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+    }
+    .cp-item:hover { border-color: var(--accent); }
+    .cp-item.active { border-color: var(--amber); background: #222b4d; box-shadow: inset 3px 0 0 var(--amber); }
+    .cp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .cp-node { font-weight: 700; font-size: 13px; }
+    .cp-step { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .cp-sub { font-family: var(--mono); font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
+
+    textarea, pre {
+      width: 100%;
+      font-family: var(--mono);
+      font-size: 12px;
+      background: #0b1020;
+      color: #dbeafe;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    textarea { min-height: 96px; resize: vertical; }
+    pre { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .preset-btn { font-size: 11px; padding: 5px 9px; }
+    .status-msg { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 18px; }
+    .batch-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .batch-table th, .batch-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    .batch-table tr { cursor: pointer; }
+    .batch-table tbody tr:hover { background: var(--panel-2); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div>
+        <h1>Time-Travel Debugging Clinic</h1>
+        <p>LangGraph parallel loan screening, PostgreSQL checkpoints &amp; state-edit replay</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="health-pill" class="pill">Checking API...</span>
+      <button id="batch-btn" class="primary">Run All 12 (Batch)</button>
+      <a class="btn" href="/docs" target="_blank" rel="noopener">Swagger /docs</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- Left Column: Applicants -->
+    <section class="stack">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Applications (12)</h2>
+          <button id="refresh-apps-btn" class="preset-btn">Reload</button>
+        </div>
+        <div id="app-list" class="app-list"></div>
+      </div>
+
+      <div id="batch-card" class="card" style="display:none;">
+        <div class="card-header">
+          <h2 class="card-title">Batch Screening Results</h2>
+          <span id="batch-count" class="pill"></span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="batch-table">
+            <thead>
+              <tr><th>ID</th><th>Decision</th><th>Score</th><th>Checks</th></tr>
+            </thead>
+            <tbody id="batch-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Graph, Latest Run, Time-Travel History & Replay -->
+    <section class="stack">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">LangGraph Execution Flow</h2>
+          <span id="active-thread-pill" class="pill">No thread selected</span>
+        </div>
+        <div class="graph-wrap">
+          <svg class="flow" viewBox="0 0 860 220" aria-label="LangGraph workflow">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#4f63a3" />
+              </marker>
+              <marker id="arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa" />
+              </marker>
+            </defs>
+
+            <!-- Edges -->
+            <path class="edge" data-from="START" data-to="intake" d="M 75 110 L 115 110" />
+            <path class="edge" data-from="intake" data-to="credit_check" d="M 215 110 C 245 110, 245 40, 275 40" />
+            <path class="edge" data-from="intake" data-to="income_check" d="M 215 110 L 275 110" />
+            <path class="edge" data-from="intake" data-to="risk_check" d="M 215 110 C 245 110, 245 180, 275 180" />
+
+            <path class="edge" data-from="credit_check" data-to="decision_router" d="M 395 40 C 425 40, 425 110, 455 110" />
+            <path class="edge" data-from="income_check" data-to="decision_router" d="M 395 110 L 455 110" />
+            <path class="edge" data-from="risk_check" data-to="decision_router" d="M 395 180 C 425 180, 425 110, 455 110" />
+
+            <path class="edge" data-from="decision_router" data-to="approve" d="M 565 110 C 590 110, 590 40, 615 40" />
+            <path class="edge" data-from="decision_router" data-to="manual_review" d="M 565 110 L 615 110" />
+            <path class="edge" data-from="decision_router" data-to="reject" d="M 565 110 C 590 110, 590 180, 615 180" />
+
+            <path class="edge" data-from="approve" data-to="finalize" d="M 725 40 C 745 40, 745 110, 760 110" />
+            <path class="edge" data-from="manual_review" data-to="finalize" d="M 725 110 L 760 110" />
+            <path class="edge" data-from="reject" data-to="finalize" d="M 725 180 C 745 180, 745 110, 760 110" />
+
+            <!-- Nodes -->
+            <g class="node terminal" data-node="START">
+              <rect x="15" y="92" width="60" height="36" />
+              <text x="45" y="110">START</text>
+            </g>
+            <g class="node" data-node="intake">
+              <rect x="115" y="88" width="100" height="44" />
+              <text x="165" y="110">intake</text>
+            </g>
+            <g class="node" data-node="credit_check">
+              <rect x="275" y="18" width="120" height="44" />
+              <text x="335" y="34">credit_check</text>
+              <text class="sub" x="335" y="50">parallel</text>
+            </g>
+            <g class="node" data-node="income_check">
+              <rect x="275" y="88" width="120" height="44" />
+              <text x="335" y="104">income_check</text>
+              <text class="sub" x="335" y="120">parallel</text>
+            </g>
+            <g class="node" data-node="risk_check">
+              <rect x="275" y="158" width="120" height="44" />
+              <text x="335" y="174">risk_check</text>
+              <text class="sub" x="335" y="190">prompt + LLM</text>
+            </g>
+            <g class="node" data-node="decision_router">
+              <rect x="455" y="88" width="110" height="44" />
+              <text x="510" y="104">decision_router</text>
+              <text class="sub" x="510" y="120">&lt;=30 | &gt;=70</text>
+            </g>
+            <g class="node" data-node="approve">
+              <rect x="615" y="18" width="110" height="44" />
+              <text x="670" y="40">approve</text>
+            </g>
+            <g class="node" data-node="manual_review">
+              <rect x="615" y="88" width="110" height="44" />
+              <text x="670" y="110">manual_review</text>
+            </g>
+            <g class="node" data-node="reject">
+              <rect x="615" y="158" width="110" height="44" />
+              <text x="670" y="180">reject</text>
+            </g>
+            <g class="node" data-node="finalize">
+              <rect x="760" y="88" width="85" height="44" />
+              <text x="802" y="110">finalize</text>
+            </g>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Result Panel -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Screening Result</h2>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button id="screen-btn" class="primary" disabled>Screen Selected</button>
+            <button id="history-btn" disabled>Load History</button>
+          </div>
+        </div>
+        <div id="result-area" class="kv">Select an application on the left and click <strong>Screen Selected</strong> (or <strong>Load History</strong> if already screened).</div>
+      </div>
+
+      <!-- Checkpoint History & Time-Travel Replay -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Checkpoint History &amp; Time-Travel Replay</h2>
+          <span id="cp-count-pill" class="pill">0 checkpoints</span>
+        </div>
+        <div class="split">
+          <div>
+            <div id="timeline" class="timeline">
+              <div class="kv">No checkpoints loaded yet.</div>
+            </div>
+          </div>
+          <div class="stack">
+            <div>
+              <div class="card-header" style="margin-bottom:6px;">
+                <h3 class="card-title">Checkpoint Snapshot</h3>
+                <span id="selected-cp-pill" class="pill">None selected</span>
+              </div>
+              <pre id="snapshot-json">{}</pre>
+            </div>
+
+            <div>
+              <div class="card-header" style="margin-bottom:6px;">
+                <h3 class="card-title">Replay / State Edit</h3>
+              </div>
+              <textarea id="state-edit-input" placeholder='Optional JSON state_edit, e.g. {"applicant":{"risk_flags":[]}}'></textarea>
+              <div class="btn-row">
+                <button class="preset-btn" data-preset="clear_flags">Clear risk_flags</button>
+                <button class="preset-btn" data-preset="add_flag">Add identity_mismatch</button>
+                <button class="preset-btn" data-preset="boost_credit">Boost credit_score=780</button>
+                <button class="preset-btn" data-preset="no_edit">No edit (replay as-is)</button>
+              </div>
+              <div class="btn-row">
+                <button id="replay-btn" class="primary" disabled>Replay from Selected Checkpoint</button>
+              </div>
+              <div id="replay-status" class="status-msg"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      applications: [],
+      selectedApp: null,
+      checkpoints: [],
+      selectedCheckpoint: null,
+    };
+
+    const el = (id) => document.getElementById(id);
+    const esc = (v) => String(v ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+    async function api(url, options = {}) {
+      const res = await fetch(url, options);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function checkHealth() {
+      try {
+        const data = await api("/health");
+        el("health-pill").textContent = `API: ${data.status}`;
+        el("health-pill").className = "pill ok";
+      } catch (err) {
+        el("health-pill").textContent = `API offline (${err.message})`;
+        el("health-pill").className = "pill rejected";
+      }
+    }
+
+    async function loadApplications() {
+      const data = await api("/applications");
+      state.applications = data.applications || [];
+      renderApplications();
+      if (!state.selectedApp && state.applications.length) {
+        selectApplication(state.applications[0]);
+      }
+    }
+
+    function renderApplications() {
+      const list = el("app-list");
+      list.innerHTML = state.applications.map((a) => {
+        const active = state.selectedApp?.application_id === a.application_id ? "active" : "";
+        const flags = (a.risk_flags || []).map((f) => `<span class="flag">${esc(f)}</span>`).join("");
+        return `
+          <div class="app-item ${active}" data-id="${esc(a.application_id)}">
+            <div class="app-top">
+              <strong>${esc(a.name)}</strong>
+              <span class="app-id">${esc(a.application_id)}</span>
+            </div>
+            <div class="app-meta">
+              <span>Credit: <strong>${esc(a.credit_score)}</strong></span>
+              <span>Income: <strong>${Number(a.annual_income).toLocaleString()}</strong></span>
+              <span>Loan: <strong>${Number(a.requested_amount).toLocaleString()}</strong></span>
+            </div>
+            ${flags ? `<div class="flags">${flags}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+
+      list.querySelectorAll(".app-item").forEach((node) => {
+        node.addEventListener("click", () => {
+          const found = state.applications.find((x) => x.application_id === node.dataset.id);
+          if (found) selectApplication(found);
+        });
+      });
+    }
+
+    async function selectApplication(app) {
+      state.selectedApp = app;
+      state.selectedCheckpoint = null;
+      el("screen-btn").disabled = false;
+      el("history-btn").disabled = false;
+      el("active-thread-pill").textContent = `Thread: ${app.application_id}`;
+      el("replay-status").textContent = "";
+      renderApplications();
+      await loadHistory(app.application_id, { quiet: true });
+    }
+
+    function renderResult(result) {
+      if (!result) {
+        el("result-area").innerHTML = `<div class="kv">No run found yet for <strong>${esc(state.selectedApp?.application_id)}</strong>. Click <strong>Screen Selected</strong> to execute the graph.</div>`;
+        return;
+      }
+      const checks = (result.checks || []).map((c) => `
+        <div class="subcard">
+          <h4>
+            <span>${esc(c.name)}</span>
+            <span class="pill ${c.passed ? "approved" : "rejected"}">${c.passed ? "passed" : "flagged"}</span>
+          </h4>
+          <div class="kv">
+            Risk points: <strong>${esc(c.risk_points)}</strong><br/>
+            ${c.credit_score !== undefined ? `Credit score: <strong>${esc(c.credit_score)}</strong><br/>` : ""}
+            ${c.loan_to_income_ratio !== undefined ? `Loan/Income ratio: <strong>${esc(c.loan_to_income_ratio)}</strong><br/>` : ""}
+            ${c.risk_flags ? `Flags: <strong>${c.risk_flags.length ? esc(c.risk_flags.join(", ")) : "none"}</strong>` : ""}
+          </div>
+        </div>
+      `).join("");
+
+      const llmText = result.llm_assessment
+        ? `<strong>Gemini (${esc(result.llm_model || "gemini")})</strong>: ${esc(result.llm_assessment)}`
+        : `<strong>Gemini LLM</strong>: Not called (set <code>GEMINI_API_KEY</code> in <code>.env</code> and run <code>docker compose up -d</code> to enable).`;
+
+      el("result-area").innerHTML = `
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px;">
+          <span class="pill ${esc(result.decision)}">Decision: ${esc(result.decision)}</span>
+          <span class="pill">Risk score: ${esc(result.risk_score)}</span>
+          <span class="pill">Route: ${esc(result.route)}</span>
+          <span class="kv">${esc(result.reason || "")}</span>
+        </div>
+        <div class="grid-3">${checks}</div>
+        <div class="llm-box">${llmText}</div>
+      `;
+    }
+
+    function updateGraphHighlights() {
+      const executedNodes = new Set();
+      state.checkpoints.forEach((cp) => {
+        String(cp.node || "").split(",").map((s) => s.trim()).forEach((n) => {
+          if (n && n !== "input" && n !== "loop") executedNodes.add(n);
+        });
+      });
+
+      const selectedNodes = new Set(
+        String(state.selectedCheckpoint?.node || "").split(",").map((s) => s.trim()).filter(Boolean)
+      );
+
+      document.querySelectorAll("svg.flow .node").forEach((g) => {
+        const name = g.dataset.node;
+        g.classList.toggle("executed", executedNodes.has(name));
+        g.classList.toggle("selected", selectedNodes.has(name));
+      });
+
+      document.querySelectorAll("svg.flow .edge").forEach((path) => {
+        const from = path.dataset.from;
+        const to = path.dataset.to;
+        const active = (from === "START" && executedNodes.has(to)) || (executedNodes.has(from) && executedNodes.has(to));
+        path.classList.toggle("active", active);
+      });
+    }
+
+    async function screenSelected() {
+      if (!state.selectedApp) return;
+      const btn = el("screen-btn");
+      btn.disabled = true;
+      btn.textContent = "Screening...";
+      try {
+        const data = await api(`/screen/${encodeURIComponent(state.selectedApp.application_id)}`, { method: "POST" });
+        renderResult(data.result);
+        await loadHistory(state.selectedApp.application_id);
+      } catch (err) {
+        el("result-area").innerHTML = `<div class="pill rejected">${esc(err.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Screen Selected";
+      }
+    }
+
+    async function loadHistory(threadId, { quiet = false } = {}) {
+      try {
+        const data = await api(`/threads/${encodeURIComponent(threadId)}/history`);
+        state.checkpoints = data.checkpoints || [];
+        el("cp-count-pill").textContent = `${state.checkpoints.length} checkpoints`;
+
+        if (state.checkpoints.length) {
+          const latest = state.checkpoints[0];
+          const d = latest.details || {};
+          const s = latest.state_summary || {};
+          if (s.decision) {
+            renderResult({
+              decision: s.decision,
+              risk_score: s.risk_score,
+              route: s.route,
+              reason: d.decision_reason,
+              llm_model: s.llm_model,
+              llm_assessment: d.llm_assessment,
+              checks: d.checks || [],
+            });
+          } else {
+            renderResult(null);
+          }
+          selectCheckpoint(latest);
+        } else {
+          renderResult(null);
+          renderTimeline();
+          el("snapshot-json").textContent = "{}";
+          el("selected-cp-pill").textContent = "None selected";
+          el("replay-btn").disabled = true;
+        }
+        updateGraphHighlights();
+      } catch (err) {
+        if (!quiet) el("replay-status").textContent = `History error: ${err.message}`;
+      }
+    }
+
+    function renderTimeline() {
+      const box = el("timeline");
+      if (!state.checkpoints.length) {
+        box.innerHTML = `<div class="kv">No checkpoints recorded for this thread yet.</div>`;
+        return;
+      }
+      box.innerHTML = state.checkpoints.map((cp) => {
+        const active = state.selectedCheckpoint?.checkpoint_id === cp.checkpoint_id ? "active" : "";
+        const s = cp.state_summary || {};
+        const shortId = String(cp.checkpoint_id || "").slice(0, 12);
+        return `
+          <div class="cp-item ${active}" data-cp="${esc(cp.checkpoint_id)}">
+            <div class="cp-head">
+              <span class="cp-node">${esc(cp.node)}</span>
+              <span class="cp-step">step ${esc(cp.step)} · ${esc(cp.source)}</span>
+            </div>
+            <div class="cp-sub">
+              <span>id:${esc(shortId)}</span>
+              <span>checks:${esc(s.checks_count ?? 0)}</span>
+              ${s.risk_score !== null && s.risk_score !== undefined ? `<span>score:${esc(s.risk_score)}</span>` : ""}
+              ${s.route ? `<span>route:${esc(s.route)}</span>` : ""}
+              ${s.decision ? `<span>decision:${esc(s.decision)}</span>` : ""}
+              ${s.has_llm_assessment ? `<span>llm:yes</span>` : ""}
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      box.querySelectorAll(".cp-item").forEach((node) => {
+        node.addEventListener("click", () => {
+          const found = state.checkpoints.find((c) => c.checkpoint_id === node.dataset.cp);
+          if (found) selectCheckpoint(found);
+        });
+      });
+    }
+
+    function selectCheckpoint(cp) {
+      state.selectedCheckpoint = cp;
+      el("selected-cp-pill").textContent = `${cp.node} (step ${cp.step})`;
+      el("snapshot-json").textContent = JSON.stringify({
+        checkpoint_id: cp.checkpoint_id,
+        node: cp.node,
+        step: cp.step,
+        next: cp.next,
+        state_summary: cp.state_summary,
+        details: cp.details,
+      }, null, 2);
+      el("replay-btn").disabled = false;
+      renderTimeline();
+      updateGraphHighlights();
+    }
+
+    async function runBatch() {
+      const btn = el("batch-btn");
+      btn.disabled = true;
+      btn.textContent = "Running batch...";
+      try {
+        const data = await api("/screen/batch", { method: "POST" });
+        el("batch-card").style.display = "block";
+        el("batch-count").textContent = `${data.count} screened`;
+        el("batch-tbody").innerHTML = (data.results || []).map((r) => `
+          <tr data-id="${esc(r.application_id)}">
+            <td><code>${esc(r.application_id)}</code></td>
+            <td><span class="pill ${esc(r.decision)}">${esc(r.decision)}</span></td>
+            <td>${esc(r.risk_score)}</td>
+            <td>${esc(r.checks_count)}</td>
+          </tr>
+        `).join("");
+        el("batch-tbody").querySelectorAll("tr").forEach((row) => {
+          row.addEventListener("click", () => {
+            const found = state.applications.find((a) => a.application_id === row.dataset.id);
+            if (found) selectApplication(found);
+          });
+        });
+        if (state.selectedApp) await loadHistory(state.selectedApp.application_id, { quiet: true });
+      } catch (err) {
+        alert(`Batch screening failed: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Run All 12 (Batch)";
+      }
+    }
+
+    async function replaySelected() {
+      if (!state.selectedApp || !state.selectedCheckpoint) return;
+      const raw = el("state-edit-input").value.trim();
+      let stateEdit = null;
+      if (raw) {
+        try {
+          stateEdit = JSON.parse(raw);
+        } catch (err) {
+          el("replay-status").textContent = `Invalid JSON in state_edit: ${err.message}`;
+          return;
+        }
+      }
+      const btn = el("replay-btn");
+      btn.disabled = true;
+      el("replay-status").textContent = "Replaying from checkpoint...";
+      try {
+        const data = await api(`/threads/${encodeURIComponent(state.selectedApp.application_id)}/replay`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            checkpoint_id: state.selectedCheckpoint.checkpoint_id,
+            state_edit: stateEdit,
+          }),
+        });
+        renderResult(data.result);
+        el("replay-status").textContent = `Replayed from ${state.selectedCheckpoint.checkpoint_id.slice(0, 12)} → ${data.result.decision} (score ${data.result.risk_score})`;
+        await loadHistory(state.selectedApp.application_id);
+      } catch (err) {
+        el("replay-status").textContent = `Replay failed: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.querySelectorAll(".preset-btn[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const app = state.selectedCheckpoint?.details?.applicant || state.selectedApp || {};
+        const preset = btn.dataset.preset;
+        if (preset === "clear_flags") {
+          el("state-edit-input").value = JSON.stringify({ applicant: { ...app, risk_flags: [] } }, null, 2);
+        } else if (preset === "add_flag") {
+          const flags = Array.from(new Set([...(app.risk_flags || []), "identity_mismatch"]));
+          el("state-edit-input").value = JSON.stringify({ applicant: { ...app, risk_flags: flags } }, null, 2);
+        } else if (preset === "boost_credit") {
+          el("state-edit-input").value = JSON.stringify({ applicant: { ...app, credit_score: 780 } }, null, 2);
+        } else {
+          el("state-edit-input").value = "";
+        }
+      });
+    });
+
+    el("refresh-apps-btn").addEventListener("click", loadApplications);
+    el("screen-btn").addEventListener("click", screenSelected);
+    el("history-btn").addEventListener("click", () => state.selectedApp && loadHistory(state.selectedApp.application_id));
+    el("batch-btn").addEventListener("click", runBatch);
+    el("replay-btn").addEventListener("click", replaySelected);
+
+    checkHealth();
+    loadApplications();
+  </script>
+</body>
+</html>
