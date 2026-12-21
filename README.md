@@ -1,16 +1,21 @@
 # Time-Travel Debugging Clinic
 
-A runnable FastAPI + LangGraph loan-screening demo with PostgreSQL-backed checkpoints, history inspection, checkpoint replay, three regression tests, and bug postmortems.
+A runnable FastAPI + LangGraph loan-screening demo with a visual debugging dashboard, PostgreSQL-backed checkpoints, history inspection, checkpoint replay, optional Gemini LLM risk analysis, regression tests, and bug postmortems.
 
 > Teaching/demo application only. The rules and 12 applications are synthetic, not suitable for real credit decisions.
 
+- **Live deployment (Railway):** https://time-travel-debugging-clinic-production.up.railway.app/
+- **Demo recording:** `demo_video/Screen Recording 2026-12-21 175557-compressed.mp4`
+
 ## Included
-- Parallel credit, income, and risk checks in LangGraph.
+- Visual dashboard at `GET /` (`app/ui/index.html`) with live LangGraph SVG flow highlighting, batch/single runner, checkpoint timeline, state inspector, and one-click replay with `state_edit`.
+- Parallel credit, income, and risk checks in LangGraph using a `merge_checks` reducer so parallel outputs accumulate without duplicating on re-runs.
+- Optional Gemini advisory risk analysis (`google-genai`, `gemini-3.5-flash-lite` default) in `risk_check` when `GEMINI_API_KEY` is configured, with deterministic `risk_points` scoring and offline fallback.
 - PostgreSQL `PostgresSaver` persistence.
-- `GET /threads/{thread_id}/history` (newest first).
+- `GET /threads/{thread_id}/history` (newest first, with resolved node names and snapshot `details`).
 - `POST /threads/{thread_id}/replay` (checkpoint + optional state edit).
 - Twelve synthetic applications and batch screening.
-- Three regression tests and intentionally faulty baseline snippets.
+- Eight regression & API/UI tests (`pytest.ini` configures `pythonpath = .`) and intentionally faulty baseline snippets.
 - Three postmortems.
 
 ## Architecture
@@ -50,7 +55,9 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open `http://localhost:8000/docs`, `http://localhost:8000/health`, or `http://localhost:8000/applications`.
+Open `http://localhost:8000/` for the visual dashboard, or `http://localhost:8000/docs`, `http://localhost:8000/health`, and `http://localhost:8000/applications`.
+
+To enable live Gemini advisory risk assessments locally, set `GEMINI_API_KEY` in `.env` (optional `GEMINI_MODEL`, defaults to `gemini-3.5-flash-lite`) before running `docker compose up --build`.
 
 Run all 12 applications:
 
@@ -79,11 +86,12 @@ curl -X POST http://localhost:8000/threads/loan-007/replay \
 ```
 
 ## API
+- `GET /` — visual debugging dashboard (`app/ui/index.html`).
 - `GET /health` — health check.
 - `GET /applications` — sample dataset.
-- `POST /screen/{application_id}` — execute one application.
 - `POST /screen/batch` — execute all 12.
-- `GET /threads/{thread_id}/history` — newest-first checkpoint list, producing node, step, and state summary.
+- `POST /screen/{application_id}` — execute one application.
+- `GET /threads/{thread_id}/history` — newest-first checkpoint list, producing node, step, state summary, and `details`.
 - `POST /threads/{thread_id}/replay` — body: `{"checkpoint_id":"...", "state_edit": {...}}`. `state_edit` is optional.
 
 Replay uses LangGraph `update_state` and resumes with `invoke(None, config)`. For an edit, the checkpoint's node is used as `as_node` when node-write metadata is available.
@@ -98,12 +106,12 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-Tests use LangGraph's `MemorySaver`; the API uses PostgreSQL persistence. The test suite covers all three defects and verifies all 12 expected outcomes.
+Tests use LangGraph's `MemorySaver` (with Gemini calls mocked or skipped when no key is set); the API uses PostgreSQL persistence. The 8-test suite covers all three defects, all 12 expected outcomes, Gemini prompt/LLM integration, and the dashboard/replay API flow.
 
 ## Deploy
-Push this repository to GitHub/GitLab, create a Railway PostgreSQL service, deploy the Dockerfile, set `DATABASE_URL` to the Railway PostgreSQL URL and `APP_ENV=production`, then generate a public domain. Verify `/health`, `/docs`, batch screening, history, and replay. Keep the deployment live until grading. Do not commit `.env` or API keys.
+Push this repository to GitHub/GitLab, create a Railway PostgreSQL service, deploy the Dockerfile, set `DATABASE_URL` to the Railway PostgreSQL URL and `APP_ENV=production` (plus optional `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-3.5-flash-lite`), then generate a public domain on port `8000`. Verify `/`, `/health`, `/docs`, batch screening, history, and replay. Keep the deployment live until grading. Do not commit `.env` or API keys.
 
-The current demo is deterministic and does not call an external LLM, so no API key is needed. This keeps the clinic reproducible; the prompt-state bug is still exercised by inspecting the rendered risk prompt.
+Deterministic `risk_points` scoring works without an API key (skipping the external call cleanly). When `GEMINI_API_KEY` is provided, `risk_check` sends the rendered `risk_prompt` to Gemini and stores `llm_model` and `llm_assessment` in checkpoints and results.
 
 ## Demo recording outline (5–8 minutes)
 1. On the public URL, run a screening and open its history.
@@ -113,4 +121,4 @@ The current demo is deterministic and does not call an external LLM, so no API k
 5. Explain the three postmortems. Record at 1080p with your own voice, check the first 20 seconds of audio, and do not expose secrets.
 
 ## Checkpoint note
-`metadata.writes`, `metadata.source`, `metadata.step`, and `StateSnapshot.next` are used to describe checkpoint provenance and pending work. LangGraph checkpoint metadata can vary slightly by library version; inspect the returned history if upgrading LangGraph.
+`metadata.writes`, `metadata.source`, `metadata.step`, and `StateSnapshot.next` (via parent-checkpoint lookup when `metadata.writes` is empty in newer LangGraph releases) are used to describe checkpoint provenance and pending work. LangGraph checkpoint metadata can vary slightly by library version; inspect the returned history if upgrading LangGraph.
